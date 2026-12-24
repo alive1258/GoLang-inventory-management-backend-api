@@ -21,3 +21,14 @@ type StockBalanceDTO struct {
 	ReservedQuantity decimal.Decimal `json:"reserved_quantity"`
 	Available        decimal.Decimal `json:"available"`
 }
+
+type AdjustmentRequest struct {
+	WarehouseID uuid.UUID `json:"warehouse_id" validate:"required"`
+	Reason      string    `json:"reason" validate:"required,min=2,max=255"`
+	Items       []AdjustmentItemRequest `json:"items" validate:"required,min=1,dive"`
+}
+
+type AdjustmentItemRequest struct {
+	ProductID       uuid.UUID       `json:"product_id" validate:"required"`
+	CountedQuantity decimal.Decimal `json:"counted_quantity" validate:"required"`
+}
