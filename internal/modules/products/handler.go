@@ -8,7 +8,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/labstack/echo/v4"
 
-	"github.com/yourusername/inventory-management-api/internal/domain"
 	"github.com/yourusername/inventory-management-api/internal/middleware"
 	"github.com/yourusername/inventory-management-api/internal/pkg/pagination"
 	"github.com/yourusername/inventory-management-api/internal/pkg/response"
@@ -18,18 +17,24 @@ type Handler struct {
 	Service *Service
 }
 
-func NewHandler(s *Service) *Handler { return &Handler{Service: s} }
+func NewHandler(s *Service) *Handler {
+	return &Handler{Service: s}
+}
 
 func (h *Handler) Create(c echo.Context) error {
 	tenantID, err := middleware.TenantID(c)
 	if err != nil {
 		return err
 	}
-	var p domain.Product
-	if err := c.Bind(&p); err != nil {
+	var req CreateProductRequest
+	if err := c.Bind(&req); err != nil {
 		return response.BadRequest(c, "invalid request body")
 	}
-	if err := h.Service.Create(tenantID, &p); err != nil {
+	if err := c.Validate(&req); err != nil {
+		return response.BadRequest(c, err.Error())
+	}
+	p, err := h.Service.Create(tenantID, req)
+	if err != nil {
 		return response.Conflict(c, "CREATE_FAILED", err.Error(), "")
 	}
 	return response.Created(c, "product created", p)
@@ -49,7 +54,9 @@ func (h *Handler) List(c echo.Context) error {
 		Success: true,
 		Data:    items,
 		Pagination: &response.Pagination{
-			Page: pg.Page, Limit: pg.Limit, Total: total,
+			Page:       pg.Page,
+			Limit:      pg.Limit,
+			Total:      total,
 			TotalPages: int((total + int64(pg.Limit) - 1) / int64(pg.Limit)),
 		},
 	})
@@ -80,12 +87,12 @@ func (h *Handler) Update(c echo.Context) error {
 	if err != nil {
 		return response.BadRequest(c, "invalid product id")
 	}
-	var updates map[string]interface{}
-	if err := c.Bind(&updates); err != nil {
+	var req UpdateProductRequest
+	if err := c.Bind(&req); err != nil {
 		return response.BadRequest(c, "invalid request body")
 	}
-	if err := h.Service.Update(tenantID, id, updates); err != nil {
-		return response.NotFound(c, err.Error())
+	if err := h.Service.Update(tenantID, id, req); err != nil {
+		return response.Conflict(c, "UPDATE_FAILED", err.Error(), "")
 	}
 	return response.OK(c, "product updated", nil)
 }
