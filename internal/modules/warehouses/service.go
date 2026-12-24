@@ -1,116 +1,133 @@
-// Stock transfer service.
-// Lifecycle: DRAFT → APPROVED → IN_TRANSIT → RECEIVED (or CANCELLED).
-// Dispatch removes from source; receipt adds to destination.
+// Warehouse HTTP handlers.
 
-package transfers
+package warehouses
 
 import (
-	"errors"
-
 	"github.com/google/uuid"
-	"gorm.io/gorm"
+	"github.com/labstack/echo/v4"
 
-	"github.com/yourusername/inventory-management-api/internal/domain"
-	"github.com/yourusername/inventory-management-api/internal/modules/stock"
+	"github.com/yourusername/inventory-management-api/internal/middleware"
+	"github.com/yourusername/inventory-management-api/internal/pkg/response"
 )
 
-type Service struct {
-	DB           *gorm.DB
-	StockService *stock.Service
+type Handler struct {
+	Service *Service
 }
 
-func NewService(db *gorm.DB, ss *stock.Service) *Service {
-	return &Service{DB: db, StockService: ss}
+func NewHandler(s *Service) *Handler {
+	return &Handler{Service: s}
 }
 
-func (s *Service) Create(tenantID uuid.UUID, t *domain.StockTransfer, userID uuid.UUID) error {
-	t.TenantID = tenantID
-	t.Status = domain.TransferDraft
-	t.CreatedBy = &userID
-	return s.DB.Create(t).Error
-}
-
-func (s *Service) Approve(tenantID, id uuid.UUID) error {
-	return s.DB.Model(&domain.StockTransfer{}).
-		Where("tenant_id = ? AND id = ? AND status = ?", tenantID, id, domain.TransferDraft).
-		Update("status", domain.TransferApproved).Error
-}
-
-func (s *Service) Dispatch(tenantID, id, userID uuid.UUID) error {
-	var transfer domain.StockTransfer
-	if err := s.DB.Preload("Items").Where("tenant_id = ? AND id = ?", tenantID, id).First(&transfer).Error; err != nil {
+func (h *Handler) Create(c echo.Context) error {
+	tenantID, err := middleware.TenantID(c)
+	if err != nil {
 		return err
 	}
-	if transfer.Status != domain.TransferApproved {
-		return errors.New("transfer must be APPROVED before dispatch")
+	var req CreateWarehouseRequest
+	if err := c.Bind(&req); err != nil {
+		return response.BadRequest(c, "invalid request body")
 	}
-	return s.DB.Transaction(func(tx *gorm.DB) error {
-		for _, item := range transfer.Items {
-			input := stock.StockInput{
-				TenantID:      tenantID,
-				ProductID:     item.ProductID,
-				WarehouseID:   transfer.FromWarehouseID,
-				Quantity:      item.Quantity,
-				ReferenceType: "TRANSFER",
-				ReferenceID:   &transfer.ID,
-				CreatedBy:     userID,
-			}
-			if err := s.StockService.StockOut(input); err != nil {
-				return err
-			}
-		}
-		return tx.Model(&domain.StockTransfer{}).
-			Where("id = ?", transfer.ID).
-			Update("status", domain.TransferInTransit).Error
-	})
+	if err := c.Validate(&req); err != nil {
+		return response.BadRequest(c, err.Error())
+	}
+	w, err := h.Service.Create(tenantID, req)
+	if err != nil {
+		return response.Conflict(c, "CREATE_FAILED", err.Error(), "")
+	}
+	return response.Created(c, "warehouse created", w)
 }
 
-func (s *Service) Receive(tenantID, id, userID uuid.UUID) error {
-	var transfer domain.StockTransfer
-	if err := s.DB.Preload("Items").Where("tenant_id = ? AND id = ?", tenantID, id).First(&transfer).Error; err != nil {
+func (h *Handler) List(c echo.Context) error {
+	tenantID, err := middleware.TenantID(c)
+	if err != nil {
 		return err
 	}
-	if transfer.Status != domain.TransferInTransit {
-		return errors.New("transfer must be IN_TRANSIT before receiving")
+	items, err := h.Service.List(tenantID)
+	if err != nil {
+		return response.Internal(c, "failed to list warehouses")
 	}
-	return s.DB.Transaction(func(tx *gorm.DB) error {
-		for _, item := range transfer.Items {
-			input := stock.StockInput{
-				TenantID:      tenantID,
-				ProductID:     item.ProductID,
-				WarehouseID:   transfer.ToWarehouseID,
-				Quantity:      item.Quantity,
-				ReferenceType: "TRANSFER",
-				ReferenceID:   &transfer.ID,
-				CreatedBy:     userID,
-			}
-			if err := s.StockService.TransferIn(input); err != nil {
-				return err
-			}
-		}
-		return tx.Model(&domain.StockTransfer{}).
-			Where("id = ?", transfer.ID).
-			Update("status", domain.TransferReceived).Error
-	})
+	return response.OK(c, "ok", items)
 }
 
-func (s *Service) Cancel(tenantID, id uuid.UUID) error {
-	return s.DB.Model(&domain.StockTransfer{}).
-		Where("tenant_id = ? AND id = ? AND status IN ?", tenantID, id,
-			[]string{domain.TransferDraft, domain.TransferApproved}).
-		Update("status", domain.TransferCancelled).Error
-}
-
-func (s *Service) List(tenantID uuid.UUID) ([]domain.StockTransfer, error) {
-	var items []domain.StockTransfer
-	err := s.DB.Where("tenant_id = ?", tenantID).Order("created_at DESC").Find(&items).Error
-	return items, err
-}
-
-func (s *Service) Get(tenantID, id uuid.UUID) (*domain.StockTransfer, error) {
-	var t domain.StockTransfer
-	if err := s.DB.Preload("Items").Where("tenant_id = ? AND id = ?", tenantID, id).First(&t).Error; err != nil {
-		return nil, err
+func (h *Handler) Get(c echo.Context) error {
+	tenantID, err := middleware.TenantID(c)
+	if err != nil {
+		return err
 	}
-	return &t, nil
+	id, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		return response.BadRequest(c, "invalid warehouse id")
+	}
+	w, err := h.Service.Get(tenantID, id)
+	if err != nil {
+		return response.NotFound(c, "warehouse not found")
+	}
+	return response.OK(c, "ok", w)
+}
+
+func (h *Handler) Update(c echo.Context) error {
+	tenantID, err := middleware.TenantID(c)
+	if err != nil {
+		return err
+	}
+	id, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		return response.BadRequest(c, "invalid warehouse id")
+	}
+	var req UpdateWarehouseRequest
+	if err := c.Bind(&req); err != nil {
+		return response.BadRequest(c, "invalid request body")
+	}
+	if err := h.Service.Update(tenantID, id, req); err != nil {
+		return response.Conflict(c, "UPDATE_FAILED", err.Error(), "")
+	}
+	return response.OK(c, "warehouse updated", nil)
+}
+
+func (h *Handler) Stock(c echo.Context) error {
+	tenantID, err := middleware.TenantID(c)
+	if err != nil {
+		return err
+	}
+	id, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		return response.BadRequest(c, "invalid warehouse id")
+	}
+	stocks, err := h.Service.Stock(tenantID, id)
+	if err != nil {
+		return response.Internal(c, "failed to fetch stock")
+	}
+	return response.OK(c, "ok", stocks)
+}
+
+func (h *Handler) LowStock(c echo.Context) error {
+	tenantID, err := middleware.TenantID(c)
+	if err != nil {
+		return err
+	}
+	id, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		return response.BadRequest(c, "invalid warehouse id")
+	}
+	stocks, err := h.Service.LowStock(tenantID, id)
+	if err != nil {
+		return response.Internal(c, "failed to fetch low stock")
+	}
+	return response.OK(c, "ok", stocks)
+}
+
+func (h *Handler) Transactions(c echo.Context) error {
+	tenantID, err := middleware.TenantID(c)
+	if err != nil {
+		return err
+	}
+	id, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		return response.BadRequest(c, "invalid warehouse id")
+	}
+	txs, err := h.Service.Transactions(tenantID, id, 100)
+	if err != nil {
+		return response.Internal(c, "failed to fetch transactions")
+	}
+	return response.OK(c, "ok", txs)
 }
