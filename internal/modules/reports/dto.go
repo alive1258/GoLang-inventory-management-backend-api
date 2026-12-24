@@ -1,4 +1,4 @@
-// Reports DTOs.
+// Reports module DTOs.
 
 package reports
 
@@ -24,9 +24,9 @@ type ValuationRow struct {
 }
 
 type MovementRow struct {
-	Day           string          `json:"day"`
-	TransactionType string        `json:"transaction_type"`
-	TotalQuantity decimal.Decimal `json:"total_quantity"`
+	Day             string          `json:"day"`
+	TransactionType string          `json:"transaction_type"`
+	TotalQuantity   decimal.Decimal `json:"total_quantity"`
 }
 
 type DashboardSummary struct {
