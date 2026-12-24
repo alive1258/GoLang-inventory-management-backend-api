@@ -1,28 +1,21 @@
-.PHONY: run build test migrate-up migrate-down seed docker-up docker-down tidy
+# Common development commands.
+
+.PHONY: run build test migrate docker-up docker-down tidy
 
 run:
-	go run ./cmd/server
+	go run ./cmd/api
 
 build:
-	go build -o bin/server ./cmd/server
+	go build -o bin/api ./cmd/api
 
 test:
-	go test ./... -v -race
+	go test ./... -v
 
 tidy:
 	go mod tidy
 
-migrate-up:
-	migrate -path migrations -database "$(DATABASE_URL)" up
-
-migrate-down:
-	migrate -path migrations -database "$(DATABASE_URL)" down 1
-
-seed:
-	go run ./scripts/seed.go
-
 docker-up:
-	docker compose up -d --build
+	docker compose up --build
 
 docker-down:
 	docker compose down
