@@ -1,4 +1,4 @@
-// Purchase order HTTP handlers.
+// Purchase HTTP handlers.
 
 package purchases
 
@@ -6,29 +6,42 @@ import (
 	"github.com/google/uuid"
 	"github.com/labstack/echo/v4"
 
-	"github.com/yourusername/inventory-management-api/internal/domain"
 	"github.com/yourusername/inventory-management-api/internal/middleware"
 	"github.com/yourusername/inventory-management-api/internal/pkg/response"
 )
 
-type Handler struct { Service *Service }
+type Handler struct {
+	Service *Service
+}
 
-func NewHandler(s *Service) *Handler { return &Handler{Service: s} }
+func NewHandler(s *Service) *Handler {
+	return &Handler{Service: s}
+}
 
 func (h *Handler) Create(c echo.Context) error {
-	tenantID, _ := middleware.TenantID(c)
-	var po domain.PurchaseOrder
-	if err := c.Bind(&po); err != nil {
+	tenantID, err := middleware.TenantID(c)
+	if err != nil {
+		return err
+	}
+	var req CreatePurchaseRequest
+	if err := c.Bind(&req); err != nil {
 		return response.BadRequest(c, "invalid request body")
 	}
-	if err := h.Service.Create(tenantID, &po, middleware.UserID(c)); err != nil {
+	if err := c.Validate(&req); err != nil {
+		return response.BadRequest(c, err.Error())
+	}
+	po, err := h.Service.Create(tenantID, req, middleware.UserID(c))
+	if err != nil {
 		return response.Conflict(c, "CREATE_FAILED", err.Error(), "")
 	}
 	return response.Created(c, "purchase order created", po)
 }
 
 func (h *Handler) List(c echo.Context) error {
-	tenantID, _ := middleware.TenantID(c)
+	tenantID, err := middleware.TenantID(c)
+	if err != nil {
+		return err
+	}
 	items, err := h.Service.List(tenantID)
 	if err != nil {
 		return response.Internal(c, "failed to list purchase orders")
@@ -37,7 +50,10 @@ func (h *Handler) List(c echo.Context) error {
 }
 
 func (h *Handler) Get(c echo.Context) error {
-	tenantID, _ := middleware.TenantID(c)
+	tenantID, err := middleware.TenantID(c)
+	if err != nil {
+		return err
+	}
 	id, err := uuid.Parse(c.Param("id"))
 	if err != nil {
 		return response.BadRequest(c, "invalid id")
@@ -50,8 +66,14 @@ func (h *Handler) Get(c echo.Context) error {
 }
 
 func (h *Handler) Submit(c echo.Context) error {
-	tenantID, _ := middleware.TenantID(c)
-	id, _ := uuid.Parse(c.Param("id"))
+	tenantID, err := middleware.TenantID(c)
+	if err != nil {
+		return err
+	}
+	id, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		return response.BadRequest(c, "invalid id")
+	}
 	if err := h.Service.Submit(tenantID, id); err != nil {
 		return response.Conflict(c, "SUBMIT_FAILED", err.Error(), "")
 	}
@@ -59,8 +81,14 @@ func (h *Handler) Submit(c echo.Context) error {
 }
 
 func (h *Handler) Approve(c echo.Context) error {
-	tenantID, _ := middleware.TenantID(c)
-	id, _ := uuid.Parse(c.Param("id"))
+	tenantID, err := middleware.TenantID(c)
+	if err != nil {
+		return err
+	}
+	id, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		return response.BadRequest(c, "invalid id")
+	}
 	if err := h.Service.Approve(tenantID, id); err != nil {
 		return response.Conflict(c, "APPROVE_FAILED", err.Error(), "")
 	}
@@ -68,24 +96,36 @@ func (h *Handler) Approve(c echo.Context) error {
 }
 
 func (h *Handler) Receive(c echo.Context) error {
-	tenantID, _ := middleware.TenantID(c)
+	tenantID, err := middleware.TenantID(c)
+	if err != nil {
+		return err
+	}
 	id, err := uuid.Parse(c.Param("id"))
 	if err != nil {
 		return response.BadRequest(c, "invalid id")
 	}
-	var receipt domain.GoodsReceipt
-	if err := c.Bind(&receipt); err != nil {
+	var req ReceivePurchaseRequest
+	if err := c.Bind(&req); err != nil {
 		return response.BadRequest(c, "invalid receipt body")
 	}
-	if err := h.Service.Receive(tenantID, id, middleware.UserID(c), receipt); err != nil {
+	if err := c.Validate(&req); err != nil {
+		return response.BadRequest(c, err.Error())
+	}
+	if err := h.Service.Receive(tenantID, id, middleware.UserID(c), req); err != nil {
 		return response.Conflict(c, "RECEIVE_FAILED", err.Error(), "")
 	}
 	return response.OK(c, "goods received", nil)
 }
 
 func (h *Handler) Cancel(c echo.Context) error {
-	tenantID, _ := middleware.TenantID(c)
-	id, _ := uuid.Parse(c.Param("id"))
+	tenantID, err := middleware.TenantID(c)
+	if err != nil {
+		return err
+	}
+	id, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		return response.BadRequest(c, "invalid id")
+	}
 	if err := h.Service.Cancel(tenantID, id); err != nil {
 		return response.Conflict(c, "CANCEL_FAILED", err.Error(), "")
 	}
