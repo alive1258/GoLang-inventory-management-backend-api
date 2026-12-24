@@ -1,5 +1,4 @@
-// Sales order service.
-// Confirm → Fulfill (deducts stock) → Cancel / Return.
+// Sales order business logic.
 
 package sales
 
@@ -15,35 +14,68 @@ import (
 )
 
 type Service struct {
+	Repo         *Repository
 	DB           *gorm.DB
 	StockService *stock.Service
 }
 
-func NewService(db *gorm.DB, ss *stock.Service) *Service {
-	return &Service{DB: db, StockService: ss}
+func NewService(repo *Repository, db *gorm.DB, ss *stock.Service) *Service {
+	return &Service{Repo: repo, DB: db, StockService: ss}
 }
 
-func (s *Service) Create(tenantID uuid.UUID, so *domain.SalesOrder, userID uuid.UUID) error {
-	so.TenantID = tenantID
-	so.Status = domain.SalesDraft
-	so.CreatedBy = &userID
+func (s *Service) Create(tenantID uuid.UUID, req CreateSalesRequest, userID uuid.UUID) (*domain.SalesOrder, error) {
+	so := &domain.SalesOrder{
+		TenantID:     tenantID,
+		WarehouseID:  req.WarehouseID,
+		CustomerName: req.CustomerName,
+		Status:       domain.SalesDraft,
+		CreatedBy:    &userID,
+	}
 	total := decimal.Zero
-	for i := range so.Items {
-		total = total.Add(so.Items[i].Quantity.Mul(so.Items[i].UnitPrice))
+	for _, it := range req.Items {
+		total = total.Add(it.Quantity.Mul(it.UnitPrice))
+		so.Items = append(so.Items, domain.SalesOrderItem{
+			ProductID: it.ProductID,
+			Quantity:  it.Quantity,
+			UnitPrice: it.UnitPrice,
+		})
 	}
 	so.TotalAmount = total
-	return s.DB.Create(so).Error
+	if err := s.Repo.Create(so); err != nil {
+		return nil, err
+	}
+	return so, nil
+}
+
+func (s *Service) List(tenantID uuid.UUID) ([]domain.SalesOrder, error) {
+	return s.Repo.List(tenantID)
+}
+
+func (s *Service) Get(tenantID, id uuid.UUID) (*domain.SalesOrder, error) {
+	return s.Repo.Get(tenantID, id)
 }
 
 func (s *Service) Confirm(tenantID, id uuid.UUID) error {
-	return s.DB.Model(&domain.SalesOrder{}).
-		Where("tenant_id = ? AND id = ? AND status = ?", tenantID, id, domain.SalesDraft).
-		Update("status", domain.SalesConfirmed).Error
+	so, err := s.Repo.Get(tenantID, id)
+	if err != nil {
+		return err
+	}
+	if so.Status != domain.SalesDraft {
+		return errors.New("only DRAFT sales orders can be confirmed")
+	}
+	rows, err := s.Repo.UpdateStatus(id, domain.SalesDraft, domain.SalesConfirmed)
+	if err != nil {
+		return err
+	}
+	if rows == 0 {
+		return errors.New("sales status changed concurrently")
+	}
+	return nil
 }
 
 func (s *Service) Fulfill(tenantID, id, userID uuid.UUID) error {
-	var so domain.SalesOrder
-	if err := s.DB.Preload("Items").Where("tenant_id = ? AND id = ?", tenantID, id).First(&so).Error; err != nil {
+	so, err := s.Repo.Get(tenantID, id)
+	if err != nil {
 		return err
 	}
 	if so.Status != domain.SalesConfirmed {
@@ -64,29 +96,31 @@ func (s *Service) Fulfill(tenantID, id, userID uuid.UUID) error {
 				return err
 			}
 		}
-		return tx.Model(&domain.SalesOrder{}).
-			Where("id = ?", so.ID).
-			Update("status", domain.SalesFulfilled).Error
+		rows, err := s.Repo.UpdateStatus(so.ID, domain.SalesConfirmed, domain.SalesFulfilled)
+		if err != nil {
+			return err
+		}
+		if rows == 0 {
+			return errors.New("sales status changed concurrently")
+		}
+		return nil
 	})
 }
 
 func (s *Service) Cancel(tenantID, id uuid.UUID) error {
-	return s.DB.Model(&domain.SalesOrder{}).
-		Where("tenant_id = ? AND id = ? AND status IN ?", tenantID, id,
-			[]string{domain.SalesDraft, domain.SalesConfirmed}).
-		Update("status", domain.SalesCancelled).Error
-}
-
-func (s *Service) List(tenantID uuid.UUID) ([]domain.SalesOrder, error) {
-	var items []domain.SalesOrder
-	err := s.DB.Where("tenant_id = ?", tenantID).Order("created_at DESC").Find(&items).Error
-	return items, err
-}
-
-func (s *Service) Get(tenantID, id uuid.UUID) (*domain.SalesOrder, error) {
-	var so domain.SalesOrder
-	if err := s.DB.Preload("Items").Where("tenant_id = ? AND id = ?", tenantID, id).First(&so).Error; err != nil {
-		return nil, err
+	so, err := s.Repo.Get(tenantID, id)
+	if err != nil {
+		return err
 	}
-	return &so, nil
+	if so.Status != domain.SalesDraft && so.Status != domain.SalesConfirmed {
+		return errors.New("only DRAFT or CONFIRMED sales orders can be cancelled")
+	}
+	rows, err := s.Repo.UpdateStatus(id, so.Status, domain.SalesCancelled)
+	if err != nil {
+		return err
+	}
+	if rows == 0 {
+		return errors.New("sales status changed concurrently")
+	}
+	return nil
 }
