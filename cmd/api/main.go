@@ -1,61 +1,65 @@
+// Application entry point.
+// Loads config, connects to PostgreSQL, runs migrations, seeds defaults,
+// registers middleware and all module routes, then starts the Echo server.
+
 package main
 
 import (
-	"context"
-	"errors"
-	"log/slog"
-	"net/http"
+	"log"
 	"os"
-	"os/signal"
-	"syscall"
-	"time"
 
-	"library-management-api/internal/config"
-	"library-management-api/internal/database"
-	"library-management-api/internal/server"
+	"github.com/labstack/echo/v4"
+	"github.com/labstack/echo/v4/middleware"
+
+	"github.com/yourusername/inventory-management-api/config"
+	"github.com/yourusername/inventory-management-api/internal/database"
+	"github.com/yourusername/inventory-management-api/internal/middleware"
+	"github.com/yourusername/inventory-management-api/internal/routes"
+	"github.com/yourusername/inventory-management-api/internal/seed"
 )
 
 func main() {
-	cfg, err := config.Load()
+	// Load environment variables and configuration.
+	cfg := config.Load()
+
+	// Connect to PostgreSQL.
+	db, err := database.Connect(cfg.DatabaseURL)
 	if err != nil {
-		slog.Error("failed to load config", "error", err)
-		os.Exit(1)
+		log.Fatalf("database connection failed: %v", err)
 	}
 
-	logger := config.NewLogger(cfg.LogLevel)
-	slog.SetDefault(logger)
-
-	ctx := context.Background()
-
-	db, err := database.NewPostgres(ctx, cfg.DatabaseURL)
-	if err != nil {
-		slog.Error("failed to connect to database", "error", err)
-		os.Exit(1)
-	}
-	defer db.Close()
-
-	srv := server.New(cfg, db)
-
-	go func() {
-		slog.Info("server starting", "port", cfg.AppPort, "env", cfg.AppEnv)
-		if err := srv.Start(":" + cfg.AppPort); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			slog.Error("server error", "error", err)
-			os.Exit(1)
-		}
-	}()
-
-	quit := make(chan os.Signal, 1)
-	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
-	<-quit
-
-	slog.Info("shutting down server...")
-
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-
-	if err := srv.Shutdown(shutdownCtx); err != nil {
-		slog.Error("graceful shutdown failed", "error", err)
+	// Run GORM auto-migrations for all domain entities.
+	if err := database.AutoMigrate(db); err != nil {
+		log.Fatalf("migration failed: %v", err)
 	}
 
-	slog.Info("server stopped")
+	// Seed default roles, permissions and super admin.
+	if err := seed.Run(db); err != nil {
+		log.Fatalf("seed failed: %v", err)
+	}
+
+	// Create Echo instance.
+	e := echo.New()
+	e.HideBanner = true
+
+	// Global middleware.
+	e.Use(middleware.Recover())
+	e.Use(middleware.RequestID())
+	e.Use(middleware.Secure())
+	e.Use(middleware.Logger())
+	e.Use(middleware.CORS())
+
+	// Custom request logger using zerolog.
+	e.Use(middleware.RequestLogger())
+
+	// Register all API routes.
+	routes.Register(e, db, cfg)
+
+	// Start server.
+	port := os.Getenv("PORT")
+	if port == "" {
+		port = "8080"
+	}
+	log.Printf("server listening on :%s", port)
+	log.Fatal(e.Start(":" + port))
 }
