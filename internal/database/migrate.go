@@ -1,38 +1,40 @@
+// Auto-migration runner.
+// Calls GORM AutoMigrate for every domain entity.
+// NOTE: For production, prefer versioned SQL migrations in /migrations.
+
 package database
 
 import (
-	"context"
-	"fmt"
+	"gorm.io/gorm"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/yourusername/inventory-management-api/internal/domain"
 )
 
-// DBTX is the common interface satisfied by *pgxpool.Pool and pgx.Tx.
-type DBTX interface {
-	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
-	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
-	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
-}
-
-// WithTx runs fn inside a database transaction. If fn returns an error,
-// the transaction is rolled back; otherwise it is committed.
-func WithTx(ctx context.Context, pool *pgxpool.Pool, fn func(tx pgx.Tx) error) error {
-	tx, err := pool.Begin(ctx)
-	if err != nil {
-		return fmt.Errorf("begin tx: %w", err)
-	}
-	defer func() {
-		_ = tx.Rollback(ctx) // safe no-op after commit
-	}()
-
-	if err := fn(tx); err != nil {
-		return err
-	}
-
-	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("commit tx: %w", err)
-	}
-	return nil
+func AutoMigrate(db *gorm.DB) error {
+	return db.AutoMigrate(
+		&domain.Tenant{},
+		&domain.Role{},
+		&domain.Permission{},
+		&domain.User{},
+		&domain.RefreshToken{},
+		&domain.Category{},
+		&domain.Unit{},
+		&domain.Product{},
+		&domain.Supplier{},
+		&domain.Warehouse{},
+		&domain.WarehouseLocation{},
+		&domain.InventoryStock{},
+		&domain.InventoryTransaction{},
+		&domain.StockTransfer{},
+		&domain.StockTransferItem{},
+		&domain.PurchaseOrder{},
+		&domain.PurchaseOrderItem{},
+		&domain.GoodsReceipt{},
+		&domain.GoodsReceiptItem{},
+		&domain.SalesOrder{},
+		&domain.SalesOrderItem{},
+		&domain.StockAdjustment{},
+		&domain.StockAdjustmentItem{},
+		&domain.AuditLog{},
+	)
 }
