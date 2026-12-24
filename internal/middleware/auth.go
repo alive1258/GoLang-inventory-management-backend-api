@@ -1,58 +1,41 @@
+// JWT authentication middleware.
+// Extracts Bearer token, validates it, and stores claims in Echo context.
+
 package middleware
 
 import (
 	"strings"
 
-	"library-management-api/internal/platform/jwt"
-	"library-management-api/internal/shared/errors"
-
 	"github.com/labstack/echo/v4"
+
+	"github.com/yourusername/inventory-management-api/internal/pkg/jwt"
+	"github.com/yourusername/inventory-management-api/internal/pkg/response"
 )
 
 const (
-	UserIDKey = "user_id"
-	EmailKey  = "email"
-	RolesKey  = "roles"
+	CtxUserID   = "user_id"
+	CtxTenantID = "tenant_id"
+	CtxRoleID   = "role_id"
+	CtxRole     = "role"
 )
 
-func Auth(jwtManager *jwt.Manager) echo.MiddlewareFunc {
+func Auth(secret string) echo.MiddlewareFunc {
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c echo.Context) error {
 			header := c.Request().Header.Get("Authorization")
-			if header == "" {
-				return errors.Unauthorized("UNAUTHORIZED", "Missing authorization header")
+			if header == "" || !strings.HasPrefix(header, "Bearer ") {
+				return response.Unauthorized(c, "missing or invalid authorization header")
 			}
-
-			parts := strings.SplitN(header, " ", 2)
-			if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") {
-				return errors.Unauthorized("UNAUTHORIZED", "Invalid authorization header")
-			}
-
-			claims, err := jwtManager.ParseAccessToken(parts[1])
+			tokenString := strings.TrimPrefix(header, "Bearer ")
+			claims, err := jwt.ParseToken(secret, tokenString)
 			if err != nil {
-				return errors.Unauthorized("UNAUTHORIZED", "Invalid or expired token")
+				return response.Unauthorized(c, "invalid or expired token")
 			}
-
-			c.Set(UserIDKey, claims.UserID)
-			c.Set(EmailKey, claims.Email)
-			c.Set(RolesKey, claims.Roles)
+			c.Set(CtxUserID, claims.UserID)
+			c.Set(CtxTenantID, claims.TenantID)
+			c.Set(CtxRoleID, claims.RoleID)
+			c.Set(CtxRole, claims.Role)
 			return next(c)
 		}
 	}
-}
-
-// Helpers to read values set by Auth middleware
-func UserID(c echo.Context) string {
-	v, _ := c.Get(UserIDKey).(string)
-	return v
-}
-
-func UserEmail(c echo.Context) string {
-	v, _ := c.Get(EmailKey).(string)
-	return v
-}
-
-func UserRoles(c echo.Context) []string {
-	v, _ := c.Get(RolesKey).([]string)
-	return v
 }
