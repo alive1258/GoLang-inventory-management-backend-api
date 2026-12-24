@@ -11,4 +11,5 @@ func RegisterRoutes(g *echo.Group, h *Handler) {
 	s.GET("/:id", h.Get)
 	s.PATCH("/:id", h.Update)
 	s.DELETE("/:id", h.Archive)
+	s.GET("/:id/purchases", h.Purchases)
 }
