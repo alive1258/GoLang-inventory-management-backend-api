@@ -1,4 +1,4 @@
-// Stock module route registration.
+// Stock route registration.
 
 package stock
 
@@ -9,4 +9,7 @@ func RegisterRoutes(g *echo.Group, h *Handler) {
 	s.POST("/in", h.StockIn)
 	s.POST("/out", h.StockOut)
 	s.GET("", h.ListStock)
+	s.GET("/transactions", h.Transactions)
+	s.GET("/low-stock", h.LowStock)
+	s.GET("/:product_id", h.GetProductStock)
 }
